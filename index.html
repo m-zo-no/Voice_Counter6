@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>いい感じ！言葉カウンター</title>
+
   <style>
     :root {
       color-scheme: light;
@@ -25,11 +26,12 @@
     .screen {
       display: grid;
       gap: 14px;
+      min-height: calc(100vh - 32px);
       min-height: calc(100svh - clamp(16px, 4vw, 48px));
       padding: clamp(12px, 3vw, 30px);
       border: 2px solid #e4d8ff;
       border-radius: 24px;
-      background: #fff;
+      background: white;
       box-shadow: 0 4px 0 #e9ddff;
     }
 
@@ -59,7 +61,7 @@
       border: 0;
       border-radius: 999px;
       background: #6440c3;
-      color: #fff;
+      color: white;
       font: inherit;
       font-weight: 800;
       cursor: pointer;
@@ -108,7 +110,6 @@
 
     #status { flex: 1 1 15rem; font-weight: 700; }
 
-    /* 結果画面ではセリフ本文を出さず、点数だけを並べる。 */
     #results {
       gap: clamp(5px, 1.5svh, 14px);
       padding: clamp(8px, 2svh, 24px);
@@ -128,18 +129,15 @@
     }
 
     .unit { margin-left: .15em; font-size: .35em; }
-
-    #total[data-grade="red"] { color: #bc192f; }
-    #total[data-grade="orange"] { color: #a94a00; }
     #total[data-grade="green"] { color: #187444; }
-    #total[data-grade="blue"] { color: #2056ad; }
+    #total[data-grade="orange"] { color: #a94a00; }
+    #total[data-grade="red"] { color: #bc192f; }
     #total[data-grade="rainbow"] { color: #7624bd; }
 
     @supports (background-clip: text) or (-webkit-background-clip: text) {
       #total[data-grade="rainbow"] .number {
         background: linear-gradient(
-          110deg, #c91d46, #ad4b00, #887000,
-          #14774c, #1655c6, #851bac
+          110deg, #c91d46, #ad4b00, #887000, #14774c, #1655c6, #851bac
         );
         -webkit-background-clip: text;
         background-clip: text;
@@ -190,14 +188,15 @@
         align-items: center;
         column-gap: 12px;
       }
-      #results-title, #score-list { grid-column: 1 / -1; }
+
+      #results-title, #score-list, #retry { grid-column: 1 / -1; }
       #total { grid-column: 1; grid-row: 2 / span 2; }
       #result-message { grid-column: 2; grid-row: 2; }
       #result-count { grid-column: 2; grid-row: 3; }
-      #retry { grid-column: 1 / -1; }
     }
   </style>
 </head>
+
 <body>
   <main>
     <section id="home" class="screen center" aria-labelledby="title">
@@ -224,9 +223,11 @@
 
     <section id="game" class="screen" aria-label="読み上げチャレンジ" hidden>
       <p id="progress" class="label"></p>
+
       <div class="prompt-card">
         <p id="prompt" tabindex="-1"></p>
       </div>
+
       <div class="controls">
         <p id="status" class="note" role="status"></p>
         <button id="next" type="button" hidden>測定を終える</button>
@@ -239,7 +240,7 @@
       <p id="total"></p>
       <p id="result-message"></p>
       <p id="result-count" class="note"></p>
-      <ol id="score-list" role="list" aria-label="各問題の点数"></ol>
+      <ol id="score-list" aria-label="各問題の点数"></ol>
       <button id="retry" type="button">もう一度チャレンジ</button>
     </section>
 
@@ -249,14 +250,21 @@
   <script>
     "use strict";
 
-    const $ = (id) => document.getElementById(id);
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const clamp = (x, min = 0, max = 1) => Math.max(min, Math.min(max, x));
+    const $ = id => document.getElementById(id);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const clamp = (value, min = 0, max = 1) =>
+      Math.max(min, Math.min(max, value));
 
     const config = {
-      base: 40,
-      expressionMax: 35,
-      brightnessMax: 25,
+      // 採点設定。高さに関する数値の単位は「半音」。
+      base: 50,
+      expressionMax: 30,
+      expressionStart: 1.5,
+      expressionFull: 5,
+      brightnessMax: 20,
+      brightnessStart: 0.5,
+      brightnessFull: 2.5,
+
       sampleMs: 40,
       quietMs: 3000,
       calibrationQuietMs: 1400,
@@ -318,6 +326,7 @@
       return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
     }
 
+    // 効果音は端末内で生成する。
     function tone(g, hz, delay = 0, duration = .14, type = "sine", volume = .055) {
       if (g.audio?.state !== "running") return;
 
@@ -340,61 +349,38 @@
       osc.stop(t + duration + .01);
     }
 
-    function roundEnd(g) {
-      tone(g, 880, 0, .12);
-      tone(g, 587, .12, .20);
-    }
-
     function gradeFor(score) {
       if (score === null) return { key: "none", message: "今回は未採点" };
       if (score >= 95) return { key: "rainbow", message: "最高！すばらしい読み方！" };
       if (score >= 81) return { key: "red", message: "とてもいいね！" };
       if (score >= 66) return { key: "orange", message: "いいね！" };
-      if (score >= 50) return { key: "green", message: "その調子！" };
-      return { key: "blue", message: "次は声の高さに変化をつけてみよう！" };
+      return { key: "green", message: "その調子！" };
     }
 
     function playResult(g, grade) {
-      switch (grade) {
-        case "rainbow":
-          // 上昇するメロディーと、低音・高音を重ねた最後の和音。
-          [523, 659, 784, 1047, 988, 1047, 1319].forEach((hz, i) => {
-            tone(g, hz, i * .125, .23, "triangle");
-          });
-          tone(g, 262, 0, .27, "triangle", .045);
-          tone(g, 392, .50, .28, "triangle", .045);
-          [262, 523, 659, 784, 1047, 1568].forEach((hz, i) => {
-            tone(g, hz, 1.02, 1.1, i < 4 ? "triangle" : "sine", .04);
-          });
-          break;
-
-        case "red":
-          [523, 659, 784, 1047].forEach((hz, i) => {
-            tone(g, hz, i * .13, .24, "triangle");
-          });
-          [523, 659, 1047].forEach((hz) => {
-            tone(g, hz, .57, .60, "triangle", .04);
-          });
-          break;
-
-        case "orange":
-          [523, 659, 784].forEach((hz, i) => {
-            tone(g, hz, i * .16, i === 2 ? .42 : .21);
-          });
-          break;
-
-        case "blue":
-          tone(g, 392, 0, .22, "triangle");
-          tone(g, 294, .19, .25, "triangle");
-          tone(g, 196, .41, .43, "triangle");
-          break;
-
-        // 緑と未採点は結果音なし。
+      if (grade === "rainbow") {
+        [523, 659, 784, 1047, 988, 1047, 1319].forEach((hz, i) => {
+          tone(g, hz, i * .125, .23, "triangle");
+        });
+        tone(g, 262, 0, .27, "triangle", .045);
+        tone(g, 392, .5, .28, "triangle", .045);
+        [262, 523, 659, 784, 1047, 1568].forEach((hz, i) => {
+          tone(g, hz, 1.02, 1.1, i < 4 ? "triangle" : "sine", .04);
+        });
+      } else if (grade === "red") {
+        [523, 659, 784, 1047].forEach((hz, i) => {
+          tone(g, hz, i * .13, .24, "triangle");
+        });
+        [523, 659, 1047].forEach(hz => tone(g, hz, .57, .60, "triangle", .04));
+      } else if (grade === "orange") {
+        [523, 659, 784].forEach((hz, i) => {
+          tone(g, hz, i * .16, i === 2 ? .42 : .21);
+        });
       }
     }
 
     function stopTracks(stream) {
-      stream?.getTracks().forEach((track) => track.stop());
+      stream?.getTracks().forEach(track => track.stop());
     }
 
     function stopMic(g) {
@@ -421,6 +407,7 @@
       const g = game;
       game = null;
       if (!g) return;
+
       clearTimeout(g.resultAudioTimer);
       stopMic(g);
       closeAudio(g);
@@ -449,6 +436,7 @@
       $("error").scrollIntoView({ block: "nearest" });
     }
 
+    // 最新の波形を取得し、直流成分を除いた音量を計算する。
     function levelDb(g) {
       g.analyser.getFloatTimeDomainData(g.wave);
       let sum = 0;
@@ -462,7 +450,7 @@
       return 20 * Math.log10(Math.max(.00001, Math.sqrt(power)));
     }
 
-    // 波形の自己相関から声の高さを半音単位で推定する。
+    // 波形の周期から声の高さを推定。安定した周期がない場合は null。
     function pitchNote(g) {
       const { wave, corr } = g;
       const rate = g.audio.sampleRate;
@@ -500,6 +488,8 @@
         const a = frames[i - 1];
         const b = frames[i + 1];
         if (!a || !b || b.time - a.time > 125) return true;
+
+        // 前後の値は近いのに、1点だけ大きく飛んだ測定値を除く。
         return !(Math.abs(a.note - b.note) < 3 &&
           Math.abs(frame.note - a.note) > 8 &&
           Math.abs(frame.note - b.note) > 8);
@@ -559,14 +549,15 @@
       const quietMs = calibrating ? config.calibrationQuietMs : config.quietMs;
       if (time - r.last >= quietMs) {
         const pitch = cleanPitch(r.pitch);
+
         if (!enoughVoice(pitch, calibrating)) {
           g.attempt = newAttempt();
           $("status").textContent = calibrating
             ? "声の高さを十分に測れませんでした。いつもの声でもう一度読んでね。"
             : "声を十分に測れませんでした。もう一度読むか、ボタンで進めます。";
         } else if (calibrating) {
-          g.baseline = quantile(pitch.map((f) => f.note), .5);
-          countdown(g).catch((error) => fail(g, error));
+          g.baseline = quantile(pitch.map(f => f.note), .5);
+          countdown(g).catch(error => fail(g, error));
         } else {
           finishRound(g, pitch);
         }
@@ -576,22 +567,40 @@
       }
     }
 
+    // ── 今回の採点変更 ──
     function analyzeRound(g, pitch) {
       if (!enoughVoice(pitch) || !Number.isFinite(g.baseline)) {
         return { score: null };
       }
 
-      // 語尾だけで加点されないよう、最後の約0.52秒を採点から外す。
+      // 最後に声の高さを測れた位置から約0.52秒を除く。
       const cutoff = pitch[pitch.length - 1].time - config.bodyTrimMs;
-      const body = pitch.filter((f) => f.time < cutoff).map((f) => f.note);
+      const body = pitch.filter(f => f.time < cutoff).map(f => f.note);
       if (body.length < 10) return { score: null };
 
+      // 抑揚：極端な高音・低音を除いた本文の音程幅。
       const spread = quantile(body, .85) - quantile(body, .15);
-      const lift = quantile(body, .5) - g.baseline;
-      const expression = Math.round(config.expressionMax * clamp((spread - 2) / 4));
-      const brightness = Math.round(config.brightnessMax * clamp((lift - .5) / 2.5));
 
-      return { score: config.base + expression + brightness, expression, brightness };
+      // 明るさ：本文の声の高さの中央値と、本人の普段の声との差。
+      const lift = quantile(body, .5) - g.baseline;
+
+      // 音程幅が1.5半音までは加点なし、5半音で30点。
+      const expression = Math.round(config.expressionMax * clamp(
+        (spread - config.expressionStart) /
+        (config.expressionFull - config.expressionStart)
+      ));
+
+      // 普段より0.5半音高いまでは加点なし、2.5半音高いと20点。
+      const brightness = Math.round(config.brightnessMax * clamp(
+        (lift - config.brightnessStart) /
+        (config.brightnessFull - config.brightnessStart)
+      ));
+
+      return {
+        score: config.base + expression + brightness,
+        expression,
+        brightness
+      };
     }
 
     async function countdown(g) {
@@ -614,8 +623,8 @@
 
     function nextRound(g) {
       if (game !== g) return;
-      const index = g.scores.length;
 
+      const index = g.scores.length;
       if (index >= g.deck.length) {
         showResults(g);
         return;
@@ -634,10 +643,11 @@
     function finishRound(g, measuredPitch) {
       if (game !== g || g.phase !== "reading") return;
 
-      // 自動終了とボタン操作が重なっても、採点と区切り音は1回だけ。
+      // ボタンと自動終了が重なっても二重採点しない。
       g.phase = "feedback";
       clearInterval(g.timer);
-      roundEnd(g);
+      tone(g, 880, 0, .12);
+      tone(g, 587, .12, .20);
 
       const pitch = measuredPitch ?? cleanPitch(g.attempt.pitch);
       const result = analyzeRound(g, pitch);
@@ -646,7 +656,7 @@
 
       $("status").textContent = result.score === null
         ? "未採点：採点に必要な声が十分に取れませんでした。"
-        : `${result.score}点｜抑揚 +${result.expression}点・明るさ +${result.brightness}点`;
+        : `${result.score}点｜基礎 ${config.base}点・抑揚 +${result.expression}点・明るさ +${result.brightness}点`;
 
       $("next").disabled = true;
       $("next").textContent = g.scores.length === g.deck.length
@@ -657,11 +667,10 @@
     }
 
     function showResults(g) {
-      // 先にマイクを止め、効果音のために AudioContext だけ残す。
       g.phase = "results";
       stopMic(g);
 
-      const scored = g.scores.filter((r) => r.score !== null);
+      const scored = g.scores.filter(r => r.score !== null);
       const average = scored.length
         ? Math.round(scored.reduce((sum, r) => sum + r.score, 0) / scored.length)
         : null;
@@ -678,7 +687,7 @@
         const unit = document.createElement("span");
         number.className = "number";
         unit.className = "unit";
-        number.textContent = average;
+        number.textContent = String(average);
         unit.textContent = "点";
         total.append(number, unit);
       }
@@ -721,13 +730,12 @@
 
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error("マイクを使うにはHTTPSで公開したページを開いてください。");
+          throw new Error("マイクを使うには、HTTPSで公開したページを開いてください。");
         }
-
         const Audio = window.AudioContext || window.webkitAudioContext;
         if (!Audio) throw new Error("このブラウザーでは音声を分析できません。");
 
-        // iPadなどに対応するため、クリック処理内で両方の準備を始める。
+        // iPadなどに対応するため、クリック操作中に音声とマイクの準備を始める。
         g.audio = new Audio();
         const audioReady = g.audio.resume().then(() => true, () => false);
         const micReady = navigator.mediaDevices.getUserMedia({
@@ -736,7 +744,7 @@
             noiseSuppression: true,
             autoGainControl: false
           }
-        }).then((stream) => {
+        }).then(stream => {
           if (game !== g) {
             stopTracks(stream);
             return null;
@@ -806,13 +814,16 @@
 
     $("start").addEventListener("click", startGame);
     $("retry").addEventListener("click", startGame);
+
     $("next").addEventListener("click", () => {
       if (game?.phase === "reading") finishRound(game);
     });
+
     $("cancel").addEventListener("click", () => {
       goHome();
       $("start").focus();
     });
+
     window.addEventListener("pagehide", goHome);
   </script>
 </body>
